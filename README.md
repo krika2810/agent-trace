@@ -27,6 +27,10 @@ claude plugin install agent-trace@agent-trace
 
 One card per step, with its time, tokens and cost, and tool calls nested under the request that asked for them. Insights at the top point out the slowest step, the costliest request and low cache hits. A Problems chip appears when a step fails or is blocked, and opens those steps.
 
+### Hook events
+
+Every hook that fires, by type (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop` and the rest), for this prompt or the whole session. Inspect lays them on the prompt's timeline, lists a tool call's hooks under it with what they decided and how long they took, and rolls the session up by prompt, by event type and by hook.
+
 <img src="assets/inspect.png" alt="Inspect view: summary strip, insights and one card per model request with its tool calls" width="720">
 
 ### Parallel tool calls

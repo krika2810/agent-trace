@@ -249,6 +249,8 @@ export type FlowContext = {
   touched?: string[]
   // The session id its trace is saved under, kept if a /clear moves the process to another.
   historyId?: string
+  // Hooks configured in settings and plugins, read at the session's start.
+  hookDefs?: HookDef[]
 }
 
 // One saved session in the list, without opening its file.
@@ -281,6 +283,42 @@ export type SavedTrace = {
   atlas: AtlasSnapshot[]
   origins: Origin[]
   context: FlowContext
+  // Absent on a trace saved before hook events were recorded.
+  hookRuns?: HookRun[]
+}
+
+// One configured hook, from a settings file or a plugin's hooks.json: the event it stands on,
+// its matcher, a short name for what it runs (a script's file name, never its arguments) and where it is defined.
+export type HookDef = {
+  event: string
+  matcher?: string
+  name: string
+  source: string
+}
+
+// What a hook event's hooks decided, as the engine folded their answers.
+export type HookOutcome = 'ok' | 'allowed' | 'asked' | 'blocked' | 'continued' | 'feedback' | 'stopped' | 'failed'
+
+// One firing of a hook event that ran hooks. The time is the event's, all its hooks together,
+// on the mod's clock (observed); which hooks ran is matched from the configured ones (inferred).
+export type HookRun = {
+  id: string
+  event: string
+  turnId?: string
+  agentId?: string
+  at: number
+  ms: number
+  // The tool call it fired for (PreToolUse, PostToolUse…), and that tool's name.
+  toolUseId?: string
+  tool?: string
+  // Configured hooks whose event and matcher fit (inferred), and where each is defined.
+  hooks: string[]
+  sources: string[]
+  outcome: HookOutcome
+  // What the hooks told Claude or you, in a sentence: a deny's or block's reason.
+  reason?: string
+  // Tokens of the context they added (estimated, chars / 4).
+  added?: number
 }
 
 // One row added to a conversation, as session.append reports it: the route it
@@ -342,6 +380,9 @@ export type FlowView = {
   // The request and the day picked on Analytics' two charts; absent, the latest.
   point?: number
   day?: number
+  // Inspect's Hook events card: this prompt or the whole session; the Hooks filter's event type.
+  hookScope?: 'prompt' | 'session'
+  hookType?: string
 }
 
 // Kept so the copied ledger module type-checks unchanged.
@@ -383,6 +424,7 @@ declare module 'claude-code' {
       atlas: AtlasSnapshot[]
       history: HistoryEntry[]
       archive: SavedTrace | null
+      hookRuns: HookRun[]
     }
   }
 }
