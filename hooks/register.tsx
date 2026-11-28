@@ -2462,7 +2462,7 @@ export const register: Register = on => {
                     </Text>
                   ) : null}
                   <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
-                    <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                    <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                       <Text color={INK} wrap="truncate-end">
                         {one.title}
                       </Text>
@@ -2651,7 +2651,7 @@ export const register: Register = on => {
         <Box width={16} flexShrink={0}>
           <Text color={MUTED}>{key}</Text>
         </Box>
-        <Box flexGrow={1} flexShrink={1}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
           <Text color={INK} wrap="wrap">
             {value}
           </Text>
@@ -3021,7 +3021,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
     const headerCard = edge ? (
       <Box flexDirection="column" {...surface} paddingX={2} paddingY={1}>
         <Box flexDirection="row" flexWrap="nowrap" justifyContent="space-between" alignItems="center">
-          <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1}>
+          <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1} minWidth={0}>
             {storyChip}
             {pill('status', status.text, status.bg)}
             {problemChip}
@@ -3052,7 +3052,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       <Box flexDirection="column" {...surface} paddingX={0} paddingY={0}>
         <Box flexDirection="column" paddingX={2} paddingY={1}>
           <Box flexDirection="row" flexWrap="nowrap" justifyContent="space-between" alignItems="center" gap={2}>
-            <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1}>
+            <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1} minWidth={0}>
               {storyChip}
               <Box key="status" flexShrink={0} borderStyle="round" borderColor={status.bg} paddingX={0.5} paddingY={0}>
                 <Text bold color={status.bg}>
@@ -3114,7 +3114,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
         <Box
           flexDirection="row"
           flexWrap="wrap"
-          flexShrink={1}
+          flexShrink={1} minWidth={0}
           {...(native ? { columnGap: 0.5, rowGap: 0.5, paddingX: 0, paddingY: 0 } : { columnGap: 0.25, rowGap: 0.25, paddingX: 0.25, paddingY: 0.25, borderStyle: 'round' })}
         >
           {MODES.map(one => {
@@ -3324,7 +3324,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                           </Text>
                         </Box>
                         {funnelRows ? (
-                          <Box key={`funnel:${part}`} width={funnelCells} flexGrow={1} flexShrink={1}>
+                          <Box key={`funnel:${part}`} width={funnelCells} flexGrow={1} flexShrink={1} minWidth={0}>
                             {Svg ? (
                               <Svg source={svgFunnel([{ color: PARTS[part].color, value: tokens }], widest, funnelCells)} height={FUNNEL_BAR_PX} alt={`${PARTS[part].label}: ${formatTokens(tokens)}`} />
                             ) : (
@@ -3504,7 +3504,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                       <Text color={MUTED}>{`+${duration(beat.at)}`}</Text>
                     </Box>
                     <Text color={tone ? tone.text : kind.tone}>{kind.icon}</Text>
-                    <Box flexGrow={1} flexShrink={1}>
+                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
                       <Text color={tone ? tone.text : INK} bold={Boolean(tone)} wrap="wrap">
                         {beat.text}
                       </Text>
@@ -3613,7 +3613,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           <Button key={`${key}:next`} dimColor onPress={() => pick(Math.min(count - 1, at + 1))}>
             ›
           </Button>
-          <Box flexGrow={1} flexShrink={1}>
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
             <Text color={INK} wrap="truncate-end">
               {text}
             </Text>
@@ -3670,7 +3670,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
               {s.insights.map((one, at) => (
                 <Box key={`insight:${at}`} flexDirection="row" flexWrap="nowrap" gap={1}>
                   <Text color={one.tone === 'warn' ? TONE.blocked.text : KINDS.context.tone}>●</Text>
-                  <Box flexGrow={1} flexShrink={1}>
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}>
                     <Text wrap="wrap">
                       {one.runs.map((run, n) => (
                         <Text key={`insight:${at}:${n}`} bold={run.bold} color={INK}>
@@ -3709,7 +3709,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
               <Box width={3} flexShrink={0}>
                 <Text color={MUTED}>{String(one.n)}</Text>
               </Box>
-              <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+              <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                 <Text wrap="truncate-end">
                   <Text color={INK}>{one.title}</Text>
                   {one.times && one.times >= 3 ? <Text color={TONE.blocked.text}>{`  ${one.times.toFixed(1)}× median`}</Text> : null}
@@ -3805,7 +3805,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
               [
                 muted('repeats:what', 'The same tool with the same input, run again with no successful edit in between.'),
                 <Box key="repeats:head" flexDirection="row" flexWrap="nowrap" gap={1}>
-                  <Box flexGrow={1} flexShrink={1}>
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}>
                     <Text color={MUTED}>Call</Text>
                   </Box>
                   {repeatCell('rh:times', 6, 'Times', MUTED)}
@@ -3816,7 +3816,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                   const prompts = one.turns.map(promptOf).filter(at => at >= 0)
                   return (
                     <Box key={`repeat:${n}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
-                      <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                      <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                         <Text bold color={INK} wrap="truncate-end">
                           {one.label}
                         </Text>
@@ -3853,7 +3853,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
         )
         const toolHead = (
           <Box key="tools:head" flexDirection="row" flexWrap="nowrap" gap={1}>
-            <Box flexGrow={1} flexShrink={1}>
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
               <Text color={MUTED}>Tool</Text>
             </Box>
             {toolCell('th:calls', 6, 'Calls', MUTED)}
@@ -3867,7 +3867,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           const rate = one.calls ? bad / one.calls : 0
           return (
             <Box key={`tool:${one.name}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
-              <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+              <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                 <Text bold color={INK} wrap="truncate-end">
                   {one.name}
                 </Text>
@@ -3919,7 +3919,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           s.problems.length
             ? s.problems.slice(0, 8).map((one, at) => (
                 <Box key={`wrong:${at}`} flexDirection="row" flexWrap="nowrap" justifyContent="space-between" gap={2}>
-                  <Box flexGrow={1} flexShrink={1}>
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}>
                     <Text wrap="truncate-end">
                       <Text bold color={INK}>
                         {one.tool}
@@ -3946,7 +3946,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
             ? [
                 ...s.files.slice(0, 8).map(one => (
                   <Box key={`file:${one.path}`} flexDirection="row" flexWrap="nowrap" justifyContent="space-between" gap={2}>
-                    <Box flexGrow={1} flexShrink={1}>
+                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
                       <Text color={INK} wrap="truncate-start">
                         {one.path}
                       </Text>
@@ -3977,7 +3977,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           'estimated',
           s.spenders.map(one => (
             <Box key={`who:${one.name}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={2}>
-              <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+              <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                 <Text color={INK} wrap="truncate-end">
                   {one.main ? one.name : `${one.name}${one.runs > 1 ? ` ×${one.runs}` : ''}`}
                 </Text>
@@ -4073,7 +4073,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                 const own = one.id === liveEntry?.id
                 return (
                   <Box key={`topcost:${one.id}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
-                    <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                    <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                       <Text color={INK} wrap="truncate-end">
                         {one.title}
                       </Text>
@@ -4122,7 +4122,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           [
             ...a.models.map(one => (
               <Box key={`model:${one.name}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={2}>
-                <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                   <Text color={INK} wrap="truncate-end">
                     {one.name}
                   </Text>
@@ -4207,7 +4207,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                         {clock(one.at)}
                       </Text>
                     </Box>
-                    <Box flexGrow={1} flexShrink={1}>
+                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
                       <Text wrap="truncate-end">
                         <Text color={INK} bold={self}>
                           {one.title}
@@ -4527,7 +4527,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           </Box>
           <Box flexDirection="row" flexWrap="nowrap">
             {STAGES.map((name, n) => (
-              <Box key={tool(`rail-label-${n}`)} width="20%" justifyContent="center" flexShrink={1}>
+              <Box key={tool(`rail-label-${n}`)} width="20%" justifyContent="center" flexShrink={1} minWidth={0}>
                 <Text bold={n === current} color={states[n] === 'next' ? MUTED : INK} wrap="truncate-end">
                   {name}
                 </Text>
@@ -4842,7 +4842,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                       {one.label}
                     </Text>
                   </Box>
-                  <Box flexGrow={1} flexShrink={1}>
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}>
                     {Svg ? (
                       <Box width="100%">
                         <Svg source={svgSpan(share(one.at), share(one.end), one.color, spanCells, 6, one.running)} alt={one.label.trim()} />
@@ -4968,7 +4968,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                     const from = allTurns.find(one => one.id === step.turnId)
                     return (
                       <Box key={`task-row:${step.id}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
-                        <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                           <Text color={INK} wrap="truncate-end">
                             {step.title.replace(/^Bash · /, '')}
                           </Text>
@@ -5017,7 +5017,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                 <Svg source={tileSvg('model', KINDS.model.bar)} alt="Main agent" />
               </Box>
             ) : null}
-            <Box flexDirection="column" flexShrink={1} flexGrow={1}>
+            <Box flexDirection="column" flexShrink={1} minWidth={0} flexGrow={1}>
             <Text wrap="truncate-end">
               {Svg ? null : <Text color={KINDS.model.tone}>{`${KINDS.model.icon} `}</Text>}
               <Text bold color={INK}>
@@ -5055,7 +5055,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                   </Box>
                   <Box flexDirection="column" flexGrow={1} borderStyle="round" borderColor={tone ? tone.edge : hairline} {...inset}>
                     <Box flexDirection="row" flexWrap="nowrap" justifyContent="space-between" gap={1}>
-                      <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1}>
+                      <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1} minWidth={0}>
                         {/* The same tile as the subagent's card in Inspect. */}
                         {Svg ? (
                           <Box key={`icon:agent:${step.id}`} flexShrink={0}>
@@ -5172,7 +5172,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
         <Box key={`elbow:${key}`} flexShrink={0}>
           {Svg ? <Svg source={elbowSvg} width={ELBOW_W} height={ELBOW_H} alt="Asked for by the request above" /> : <Text color={LINE}>└─</Text>}
         </Box>
-        <Box flexDirection="column" flexGrow={1} flexShrink={1} marginTop={edge ? 0 : 0.5}>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} marginTop={edge ? 0 : 0.5}>
           {content}
         </Box>
       </Box>
@@ -5237,7 +5237,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           const headline =
             !edge && step.label && tone ? (
               <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
-                <Box flexShrink={1}>{named}</Box>
+                <Box flexShrink={1} minWidth={0}>{named}</Box>
                 {badge(`label:${step.id}`, step.label, tone.text)}
                 {parallel ? <Box flexShrink={0}>{parallel}</Box> : null}
               </Box>
@@ -5256,7 +5256,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           const hookHead = hookRun ? (
             <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
               {badge(`hk:${step.id}`, hookRun.event, isHookProblem(hookRun) ? TONE.failed.text : hookColor(hookRun.event))}
-              <Box flexShrink={1}>
+              <Box flexShrink={1} minWidth={0}>
                 <Text bold color={tone ? tone.text : INK} wrap="truncate-end">
                   {runLabel(hookRun)}
                 </Text>
@@ -5277,7 +5277,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                       <Svg source={tileSvg(step.kind, iconColor)} alt={kind.label} />
                     </Box>
                   ) : null}
-                  <Box flexGrow={1} flexShrink={1}>
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}>
                     <Text wrap="truncate-end">
                       {Svg ? null : <Text color={tone ? tone.text : kind.tone}>{`${kind.icon} `}</Text>}
                       <Text bold={Boolean(tone)} color={tone ? tone.text : INK}>
@@ -5322,13 +5322,15 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
               {...inset}
             >
               <Box flexDirection="row" flexWrap="nowrap" justifyContent="space-between" alignItems="center" gap={2}>
-                <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1} flexGrow={1}>
+                {/* minWidth 0 on every shrinking box: off the terminal a flex item otherwise won't shrink below its
+                    text, so a long title pushes the meter out of the card as the pane narrows. */}
+                <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1} minWidth={0} flexGrow={1}>
                   {Svg ? (
                     <Box key={`icon:${step.id}`} flexShrink={0}>
                       <Svg source={tileSvg(step.kind, iconColor)} alt={kind.label} />
                     </Box>
                   ) : null}
-                  <Box flexDirection="column" flexShrink={1} flexGrow={1}>
+                  <Box flexDirection="column" flexShrink={1} minWidth={0} flexGrow={1}>
                     {hookHead ?? headline}
                     {tokens ? (
                       <Text wrap="truncate-end">
@@ -5410,7 +5412,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       const problem = isHookProblem(run)
       return (
         <Box key={`hookline:${run.id}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} paddingLeft={edge ? 2 : 3.5}>
-          <Box flexGrow={1} flexShrink={1}>
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
             <Text wrap="truncate-end">
               <Text color={MUTED}>↳ </Text>
               <Text bold color={problem ? TONE.failed.text : hookColor(run.event)}>
@@ -5452,7 +5454,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       }
       const title = (
         <Box key="hooks:title" flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" columnGap={2}>
-          <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1}>
+          <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1} minWidth={0}>
             {Svg ? <Svg source={tileSvg('hook', KINDS.hook.bar)} alt="Hook" /> : <Text color={KINDS.hook.tone}>{KINDS.hook.icon}</Text>}
             <Text bold color={INK} wrap="truncate-end">
               {hookScope === 'session' ? `Hook events · this session · ${plural(allTurns.length, 'prompt')}` : 'Hook events'}
@@ -5494,7 +5496,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                 {label}
               </Text>
             </Box>
-            <Box flexGrow={1} flexShrink={1}>
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
               {drawing}
             </Box>
           </Box>
@@ -5592,7 +5594,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       const grid = (
         <Box key="hgrid" flexDirection="column">
           <Box flexDirection="row" flexWrap="nowrap">
-            <Box flexGrow={1} flexShrink={1}>
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
               <Text color={MUTED}>Prompt</Text>
             </Box>
             {events.map(event => cell(`hgh:${event}`, short(event), edge ? MUTED : hookColor(event)))}
@@ -5600,7 +5602,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           </Box>
           {rowsOf.map(row => (
             <Box key={`hgr:${row.id || 'none'}`} flexDirection="row" flexWrap="nowrap" alignItems="center">
-              <Box flexGrow={1} flexShrink={1}>
+              <Box flexGrow={1} flexShrink={1} minWidth={0}>
                 {row.id ? (
                   <Button key={`hgo:${row.id}`} plain dimColor onPress={() => setView({ selected: row.id === allTurns.at(-1)?.id ? null : row.id, hookScope: 'prompt', filter: 'hook', open: [] })}>
                     <Text color={row.id === turn.id ? INK : MUTED} bold={row.id === turn.id} wrap="truncate-end">
@@ -5628,7 +5630,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       const allHookRows = byHook(sessionRuns)
       const tableRow = (key: string, left: RenderChildren, cols: string[], color = INK) => (
         <Box key={key} flexDirection="row" flexWrap="nowrap" alignItems="center">
-          <Box flexGrow={1} flexShrink={1}>
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
             {left}
           </Box>
           {cols.map((col, n) => cell(`${key}:${n}`, col, color))}
@@ -5726,14 +5728,14 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           <Box width={16} flexShrink={0}>
             <Text color={MUTED}>{label}</Text>
           </Box>
-          <Box flexDirection="row" flexWrap="wrap" flexShrink={1} alignItems="center" columnGap={1.5} rowGap={edge ? 0 : 0.25}>
+          <Box flexDirection="row" flexWrap="wrap" flexShrink={1} minWidth={0} alignItems="center" columnGap={1.5} rowGap={edge ? 0 : 0.25}>
             <Box flexShrink={0}>
               <Text bold color={INK}>
                 {value}
               </Text>
             </Box>
             {target ? (
-              <Box flexShrink={1}>
+              <Box flexShrink={1} minWidth={0}>
                 <Button key={`insight-b:${label}`} dimColor onPress={() => show(target)}>
                   {clip(text, 40)}
                 </Button>
@@ -5753,13 +5755,13 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           </Box>
           {/* The figure beside its label, then the step it points at: a short button, since VS Code draws
               every Button as a bordered box and a long one stretches the row. A narrow pane wraps the button below. */}
-          <Box flexDirection="row" flexWrap="wrap" flexShrink={1} alignItems="center" columnGap={1.5} rowGap={edge ? 0 : 0.25}>
+          <Box flexDirection="row" flexWrap="wrap" flexShrink={1} minWidth={0} alignItems="center" columnGap={1.5} rowGap={edge ? 0 : 0.25}>
             <Box flexShrink={0}>
               <Text bold color={INK}>
                 {value}
               </Text>
             </Box>
-            <Box flexShrink={1}>
+            <Box flexShrink={1} minWidth={0}>
               <Button key={`insight:${label}`} dimColor onPress={() => show(step.id)}>
                 {clip(step.title, 30)}
               </Button>
@@ -5770,7 +5772,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
     // When nothing stands out, the tabs' row says so in a line; otherwise Insights is a card of its own.
     const quietCalls = flow.filter(isCall).length
     const quietNote = (
-      <Box marginTop={1} flexShrink={1}>
+      <Box marginTop={1} flexShrink={1} minWidth={0}>
         <Text color={MUTED} wrap="truncate-end">
           <Text color="success">✓ </Text>
           {`Nothing stands out · ${turn.requests} model request${turn.requests === 1 ? '' : 's'} · ${quietCalls || 'no'} tool call${quietCalls === 1 ? '' : 's'}`}

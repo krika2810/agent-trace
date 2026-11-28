@@ -2313,3 +2313,35 @@ test('hook events: each run is timed, named from settings, listed by type for th
 })
 
 const edge = (surface: string) => surface === 'terminal'
+
+test('a long title never pushes the time out of its card: every box that shrinks may shrink below its text', async ($, on) => {
+  engine(on, mock.clock(on, { now: Date.now() }))
+  mock.store(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const long = `Investigate Fix 13A (speed up org-conflict-check.sh, cut the cold start) ${'and more words '.repeat(12)}`
+  await runPrompt($, 'w1', long)
+
+  type Node = { type?: string; key?: unknown; props: Record<string, unknown>; children?: Node[] }
+  const shrinkers = (node: Node | undefined, found: Node[] = []): Node[] => {
+    if (!node) return found
+    if (node.type === 'Box' && node.props.flexShrink === 1) found.push(node)
+    for (const child of node.children ?? []) shrinkers(child, found)
+    return found
+  }
+  for (const surface of ['desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    for (const body of [110, 70, 50, 36]) {
+      await ui.redraw({ ...PANE.props, bodyColumns: body })
+      for (const key of ['step:prompt-w1', 'step:context-model-w1-0', 'step:model-w1-0']) {
+        const card = (await ui.find({ key })) as Node | undefined
+        expect(card).toBeDefined()
+        const boxes = shrinkers(card)
+        expect(boxes.length).toBeGreaterThan(0)
+        for (const box of boxes) expect(box.props.minWidth).toBe(0)
+        // The meter keeps its place on the card's right, beside the open button.
+        expect(JSON.stringify(card?.children?.[0])).toContain(`"open:${key.replace('step:', '')}"`)
+      }
+    }
+    await ui.unmount()
+  }
+})
