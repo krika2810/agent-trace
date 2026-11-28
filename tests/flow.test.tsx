@@ -2272,8 +2272,12 @@ test('hook events: each run is timed, named from settings, listed by type for th
     const ui = await $.ui.mount({ ...PANE, surface })
     const drawn = () => ui.drawn().then(tree => JSON.stringify(tree))
     // Events not tied to a tool call are steps; a tool call's hooks are lines under it.
-    expect(await ui.find({ type: 'Text', text: /^UserPromptSubmit · inject-branch\.py$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Stop · check-todos\.sh$/ })).toBeDefined()
+    // Its card leads with the event as a badge, then the hook's name.
+    expect(await ui.find({ type: 'Text', text: /^ ?UserPromptSubmit ?$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^inject-branch\.py$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^check-todos\.sh$/ })).toBeDefined()
+    // A hook run isn't something the request above asked for: it is not hung under it.
+    expect(JSON.stringify(await ui.find({ key: 'group:model-h1-1' }))).not.toContain('check-todos')
     // The hook text in the context is not carded a second time.
     expect(await ui.find({ type: 'Text', text: /^UserPromptSubmit hook$/ })).toBeUndefined()
     expect(await drawn()).toContain(' · denied the call: rm -rf is not allowed in this repo')
@@ -2281,7 +2285,8 @@ test('hook events: each run is timed, named from settings, listed by type for th
     expect(await ui.find({ type: 'Text', text: /^4 fired · 430ms$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Blocked by hook$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Hook events$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^PreToolUse 2$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^ ?PreToolUse 2 ?$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^1 blocked or stopped$/ })).toBeDefined()
 
     // The tool call opened says what its hooks did to it.
     await ui.press({ key: 'open:h1-rm' })

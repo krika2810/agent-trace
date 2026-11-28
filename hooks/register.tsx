@@ -2993,7 +2993,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       </Box>,
       stat('This prompt', costText(turn.cost, turn.unpriced), plural(turn.requests, 'model request')),
       ...(turnRuns.length
-        ? [stat('Hooks', `${turnRuns.length} fired · ${duration(hookTotal)}`, hookProblems ? `${hookProblems} blocked or stopped` : `${new Set(turnRuns.map(run => run.event)).size} event types`)]
+        ? [stat('Hooks', `${turnRuns.length} fired · ${duration(hookTotal)}`, hookProblems ? `${hookProblems} blocked or stopped` : plural(new Set(turnRuns.map(run => run.event)).size, 'event type'))]
         : []),
       stat('Today', day.day === dayOf(now) ? formatCost(day.total) : '–', day.day === dayOf(now) && day.unpriced ? `all sessions · ${day.unpriced} unpriced` : 'all sessions'),
     ]
@@ -5163,7 +5163,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
     const stepGroups: (typeof shown)[] = []
     for (const one of shown) {
       const head = stepGroups.at(-1)?.[0]?.step
-      if (head?.kind === 'model' && (isCall(one.step) || one.step.kind === 'hook')) stepGroups.at(-1)?.push(one)
+      if (head?.kind === 'model' && (isCall(one.step) || (one.step.kind === 'hook' && !one.step.id.startsWith('hookrun-')))) stepGroups.at(-1)?.push(one)
       else stepGroups.push([one])
     }
     // Hangs a tray of calls, or a subagent's card, off the request above it by one elbow.
@@ -5252,6 +5252,18 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                 {parallel}
               </Text>
             )
+          const hookRun = step.id.startsWith('hookrun-') ? allRuns.find(one => `hookrun-${one.id}` === step.id) : undefined
+          const hookHead = hookRun ? (
+            <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
+              {badge(`hk:${step.id}`, hookRun.event, isHookProblem(hookRun) ? TONE.failed.text : hookColor(hookRun.event))}
+              <Box flexShrink={1}>
+                <Text bold color={tone ? tone.text : INK} wrap="truncate-end">
+                  {runLabel(hookRun)}
+                </Text>
+              </Box>
+              {step.label && tone ? badge(`label:${step.id}`, step.label, tone.text) : null}
+            </Box>
+          ) : undefined
           // A tool call is one line under its request: what ran, how long, what it added. A problem or a
           // call still running in the background says so beneath; › opens the rest.
           if (step.kind === 'tool' || step.kind === 'skill') {
@@ -5306,7 +5318,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
               flexDirection="column"
               marginTop={edge}
               borderStyle="round"
-              borderColor={tone ? tone.edge : isOpen && wide ? INK : hairline}
+              borderColor={tone ? tone.edge : isOpen && wide ? INK : hookRun && !edge ? KINDS.hook.bar : hairline}
               {...inset}
             >
               <Box flexDirection="row" flexWrap="nowrap" justifyContent="space-between" alignItems="center" gap={2}>
@@ -5317,7 +5329,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                     </Box>
                   ) : null}
                   <Box flexDirection="column" flexShrink={1} flexGrow={1}>
-                    {headline}
+                    {hookHead ?? headline}
                     {tokens ? (
                       <Text wrap="truncate-end">
                         {tokens.map((one, at) => (
@@ -5431,7 +5443,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
         ) : (
           <Box key={`hscope:${id}`} {...(active && !native ? { borderStyle: 'round', borderColor: MUTED } : {})} paddingX={native ? 0 : 1} paddingY={0}>
             <Button key={`hscope-b:${id}`} plain dimColor onPress={() => setView({ hookScope: id })}>
-              <Text bold={active} color={active ? INK : MUTED}>
+              <Text bold={active} underline={active && native} color={active ? INK : MUTED}>
                 {label}
               </Text>
             </Button>
@@ -5440,20 +5452,17 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       }
       const title = (
         <Box key="hooks:title" flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" columnGap={2}>
-          <Text bold color={INK}>
-            {hookScope === 'session' ? `Hook events · this session · ${plural(allTurns.length, 'prompt')}` : 'Hook events'}
-          </Text>
+          <Box flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} flexShrink={1}>
+            {Svg ? <Svg source={tileSvg('hook', KINDS.hook.bar)} alt="Hook" /> : <Text color={KINDS.hook.tone}>{KINDS.hook.icon}</Text>}
+            <Text bold color={INK} wrap="truncate-end">
+              {hookScope === 'session' ? `Hook events · this session · ${plural(allTurns.length, 'prompt')}` : 'Hook events'}
+            </Text>
+          </Box>
           <Box flexDirection="row" flexWrap="nowrap" {...(edge || native ? { columnGap: 2 } : { columnGap: 0.25, paddingX: 0.25, paddingY: 0, borderStyle: 'round' })}>
             {scopeButton('prompt', 'This prompt')}
             {scopeButton('session', 'This session')}
           </Box>
         </Box>
-      )
-      const swatch = (event: string, text: string, key: string) => (
-        <Text key={key}>
-          <Text color={hookColor(event)}>■ </Text>
-          <Text color={INK}>{text}</Text>
-        </Text>
       )
       const countsOf = (runs: HookRun[]) =>
         HOOK_EVENTS.map(one => ({ event: one.id, n: runs.filter(run => run.event === one.id).length })).filter(one => one.n > 0)
@@ -5506,12 +5515,12 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           )
         })
         return (
-          <Box flexDirection="column" marginTop={1} rowGap={edge ? 0 : 0.5} {...surface} paddingX={2} paddingY={1}>
+          <Box flexDirection="column" marginTop={1} rowGap={edge ? 0 : 0.5} {...surface} {...(edge ? {} : { borderColor: KINDS.hook.bar })} paddingX={2} paddingY={1}>
             {title}
             {turnRuns.length ? (
               <Box flexDirection="column" rowGap={edge ? 0 : 0.5}>
-                <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-                  {counts.map(one => swatch(one.event, `${one.event} ${one.n}`, `hcount:${one.event}`))}
+                <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={edge ? 0 : 0.25}>
+                  {counts.map(one => badge(`hcount:${one.event}`, `${one.event} ${one.n}`, hookColor(one.event)))}
                 </Box>
                 <Text color={MUTED} wrap="wrap">
                   {totalsLine(turnRuns)}
@@ -5533,11 +5542,28 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                   'hlane:axis',
                   '',
                   MUTED,
-                  <Box flexDirection="row" justifyContent="space-between">
-                    <Text color={MUTED}>0s</Text>
-                    <Text color={MUTED}>{duration(span)}</Text>
+                  <Box flexDirection="row" flexWrap="nowrap" justifyContent="space-between" width={laneCells}>
+                    {[0, 0.25, 0.5, 0.75, 1].map(part => (
+                      <Text key={`haxis:${part}`} color={MUTED}>
+                        {part ? duration(span * part) : '0s'}
+                      </Text>
+                    ))}
                   </Box>,
                 )}
+                <Box flexDirection="row" flexWrap="wrap" columnGap={3}>
+                  <Text>
+                    <Text color={KINDS.model.bar}>{edge ? '━ ' : '■ '}</Text>
+                    <Text color={MUTED}>Model request</Text>
+                  </Text>
+                  <Text>
+                    <Text color={KINDS.tool.bar}>{edge ? '▬ ' : '■ '}</Text>
+                    <Text color={MUTED}>Tool call</Text>
+                  </Text>
+                  <Text>
+                    <Text color={HOOK_BLOCKED}>{edge ? '✕ ' : '▌ '}</Text>
+                    <Text color={MUTED}>Hook blocked or stopped</Text>
+                  </Text>
+                </Box>
               </Box>
             ) : (
               <Text color={MUTED} wrap="wrap">
@@ -5610,7 +5636,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       )
       const sessionTotal = sessionRuns.reduce((sum, run) => sum + run.ms, 0)
       return (
-        <Box flexDirection="column" marginTop={1} rowGap={edge ? 0 : 0.5} {...surface} paddingX={2} paddingY={1}>
+        <Box flexDirection="column" marginTop={1} rowGap={edge ? 0 : 0.5} {...surface} {...(edge ? {} : { borderColor: KINDS.hook.bar })} paddingX={2} paddingY={1}>
           {title}
           <Text color={MUTED} wrap="wrap">
             {totalsLine(sessionRuns)}
