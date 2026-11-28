@@ -1,11 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren, TurnStepResult } from 'claude-code'
 
-import type { AgentCall, AgentRequest, AtlasSnapshot, CostSplit, Detail, DetailTab, FileChange, HistoryEntry, SavedTrace, RunSummary, FlowContext, FlowView, LedgerItem, Origin, PartKey, PromptSnapshot, Quality, Row, Step, StepFilter, StepKind, StepStatus, Tokens, Turn, ViewMode } from '../types'
+import type { AgentCall, AgentRequest, AtlasSnapshot, CostSplit, Detail, DetailTab, FileChange, HistoryEntry, HookDef, HookRun, SavedTrace, RunSummary, FlowContext, FlowView, LedgerItem, Origin, PartKey, PromptSnapshot, Quality, Row, Step, StepFilter, StepKind, StepStatus, Tokens, Turn, ViewMode } from '../types'
 import type { Message } from './ledger'
 import { formatCommand } from './command'
 import { allStats, contextChart, dayChart, dayText, entryFigures, needsFigures, pointText, QUALITY_OF, type RepeatRow, sessionStats, sparkline } from './analytics'
 import { fitTrace } from './history'
+import { byEvent, byHook, defsFor, defsFromSettings, HOOK_BLOCKED, HOOK_EVENTS, hookColor, hookName, isHookProblem, matchValue, median, outcomeOf as hookOutcome, outcomeText, ranHooks, runLabel, svgLane, svgSpans, textLane, textSpans, TOOL_EVENTS } from './hookruns'
 import { calibrate, classify, condense, formatCost, formatTokens, PART_ORDER, PARTS, partTokens, tidyCommand } from './ledger'
 import { costOf, costSplitOf, PRICES_JSON, rateOf } from './pricing'
 import { buildReport, reportCsv, reportMarkdown } from './report'
@@ -39,6 +40,8 @@ const SAVE_EVERY_MS = 30_000
 const MAX_SESSIONS = 300
 const SESSIONS_KEY = 'sessions'
 const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
+// Hook event firings kept for the session, oldest dropped first.
+const MAX_HOOK_RUNS = 1000
 
 const steps = atom({ plugin: 'agent-trace', key: 'steps' } as const, [] as Step[])
 const turns = atom({ plugin: 'agent-trace', key: 'turns' } as const, [] as Turn[])
@@ -50,6 +53,7 @@ const origins = atom({ plugin: 'agent-trace', key: 'origins' } as const, [] as O
 const atlas = atom({ plugin: 'agent-trace', key: 'atlas' } as const, [] as AtlasSnapshot[])
 const history = atom({ plugin: 'agent-trace', key: 'history' } as const, [] as HistoryEntry[])
 const archive = atom({ plugin: 'agent-trace', key: 'archive' } as const, null as SavedTrace | null)
+const hookRuns = atom({ plugin: 'agent-trace', key: 'hookRuns' } as const, [] as HookRun[])
 
 // Text and borders take the person's theme by name, so the pane follows light
 // and dark. Color is kept for meaning: a kind's icon, a status badge, a bar.
@@ -1188,6 +1192,7 @@ const clearAll = async ($: EngineInterface) => {
   await update($, turns, () => [])
   await update($, origins, () => [])
   await update($, atlas, () => [])
+  await update($, hookRuns, () => [])
   await update($, view, () => ({ selected: null, open: [] }))
 }
 
@@ -1260,7 +1265,7 @@ const saveTrace = async ($: EngineInterface, force = false) => {
     if (!file) return
     lastSaved = now
     const allSteps = await read($, steps)
-    const trace = redactDeep({ v: 1, id, savedAt: now, turns: allTurns, steps: allSteps, atlas: await read($, atlas), origins: await read($, origins), context: ctx }) as SavedTrace
+    const trace = redactDeep({ v: 1, id, savedAt: now, turns: allTurns, steps: allSteps, atlas: await read($, atlas), origins: await read($, origins), context: ctx, hookRuns: await read($, hookRuns) }) as SavedTrace
     const text = fitTrace(trace)
     if (!text) return
     await $.process.run(['mkdir', '-p', '-m', '700', file.dir])
@@ -1392,10 +1397,13 @@ const addHookSteps = async ($: EngineInterface, turnId: string, parts: Record<Pa
   const counts = (await read($, context)).hookCounts
   const at = await $.clock.now()
   const next: Record<string, number> = {}
+  // An event whose run this prompt already lists (with its timing and outcome) needs no second card for its text.
+  const traced = new Set((await read($, hookRuns)).filter(run => run.turnId === turnId).map(run => run.event))
   for (const item of parts.hooks) {
     const times = item.count ?? 1
     next[item.key] = times
     if (times <= (counts[item.key] ?? 0)) continue
+    if (traced.has(item.key.replace(/^hook:/, '').split(':')[0] ?? '')) continue
     const status = item.status
     await addStep($, {
       id: `hook-${before}-${item.key}`,
@@ -1418,6 +1426,98 @@ const addHookSteps = async ($: EngineInterface, turnId: string, parts: Record<Pa
   await update($, context, ctx => ({ ...ctx, hookCounts: next }))
 }
 
+// The hooks configured in settings, each source as loaded, and those plugins declared as they registered.
+const readHookDefs = async ($: EngineInterface) => {
+  const defs: HookDef[] = []
+  for (const source of ['user', 'project', 'local', 'policy'] as const) {
+    try {
+      const layer = (await $.settings.read({ source })) as { hooks?: unknown }
+      defs.push(...defsFromSettings(layer.hooks, SOURCE_NAMES[source] ?? source))
+    } catch {
+      // A source that can't be read lists nothing; the runs still show, unnamed.
+    }
+  }
+  return defs
+}
+
+const SOURCE_NAMES: Record<string, string> = {
+  user: '~/.claude/settings.json',
+  project: '.claude/settings.json',
+  local: '.claude/settings.local.json',
+  policy: 'managed settings',
+}
+
+// A run's card, for an event not tied to one tool call: what ran, how long, what it decided.
+const hookStep = (run: HookRun, turnId: string): Step => {
+  const problem = isHookProblem(run)
+  const where = [...new Set(run.sources)].join(', ')
+  return {
+    id: `hookrun-${run.id}`,
+    turnId,
+    kind: 'hook',
+    title: `${run.event} · ${runLabel(run)}`,
+    sub: [outcomeText(run), where ? `from ${where}` : ''].filter(Boolean).join(' · '),
+    status: problem ? 'blocked' : 'ok',
+    label: run.outcome === 'stopped' ? 'Stopped by hook' : problem ? 'Blocked by hook' : undefined,
+    added: run.added,
+    details: hookDetails(run),
+    at: run.at,
+    end: run.at + run.ms,
+    q: { time: 'observed', added: 'estimated' },
+  }
+}
+
+const hookDetails = (run: HookRun): Detail[] => [
+  { key: 'Event', value: run.event },
+  { key: 'Hooks', value: run.hooks.length ? [...new Set(run.hooks)].join(', ') : "None found in settings (a plugin's or a managed hook, perhaps)" },
+  ...(run.sources.length ? [{ key: 'Defined in', value: [...new Set(run.sources)].join(', ') }] : []),
+  ...(run.tool ? [{ key: 'For', value: run.tool }] : []),
+  { key: 'Ran for', value: `${duration(run.ms)}${run.hooks.length > 1 ? ', all of them together' : ''}` },
+  { key: 'Decision', value: outcomeText(run) },
+  ...(run.reason ? [{ key: run.event === 'PreToolUse' || run.event === 'UserPromptSubmit' ? 'Why' : 'Shown to Claude', value: run.reason }] : []),
+  ...(run.added ? [{ key: 'Context added', value: `≈${formatTokens(run.added)} tokens` }] : []),
+]
+
+// One firing of a hook event: timed around the hooks beneath, matched to the configured ones, kept
+// when hooks ran. A failure here never touches the hooks' own answer.
+const recordRun = async ($: EngineInterface, event: string, e: Record<string, unknown>, start: number, ms: number, result: unknown) => {
+  const ctx = await read($, context)
+  const value = matchValue(event, e)
+  const defs = defsFor(ctx.hookDefs ?? [], event, value)
+  const decided = hookOutcome(event, (result ?? undefined) as Record<string, unknown> | undefined)
+  const agentId = (e.agentId ?? e.agent_id) as string | undefined
+  // UserPromptSubmit runs before its prompt starts: turn.start adopts it. A SessionStart belongs
+  // to the session, unless a compaction raised it mid-prompt.
+  const turnId = event === 'UserPromptSubmit' || (event === 'SessionStart' && e.source !== 'compact') ? undefined : ctx.turnId
+  const run: HookRun = {
+    id: `${event}-${start}-${Math.random().toString(36).slice(2, 7)}`,
+    event,
+    turnId,
+    agentId,
+    at: start,
+    ms,
+    toolUseId: typeof e.tool_use_id === 'string' ? e.tool_use_id : undefined,
+    tool: TOOL_EVENTS.includes(event) ? value : undefined,
+    hooks: defs.map(def => def.name),
+    sources: defs.map(def => def.source),
+    ...decided,
+  }
+  if (!ranHooks(run)) return
+  await update($, hookRuns, list => [...list, run].slice(-MAX_HOOK_RUNS))
+  if (turnId && !agentId && !TOOL_EVENTS.includes(event)) await addStep($, hookStep(run, turnId))
+}
+
+const traceHook = async <R,>($: EngineInterface, event: string, e: unknown, next: () => Promise<R>): Promise<R> => {
+  const start = await $.clock.now()
+  const result = await next()
+  try {
+    await recordRun($, event, (e ?? {}) as Record<string, unknown>, start, (await $.clock.now()) - start, result)
+  } catch {
+    // The trace is an extra: the hooks' answer passes on whatever happens here.
+  }
+  return result
+}
+
 const kindOfTool = (tool: string): StepKind => (tool === 'Skill' ? 'skill' : tool === 'Agent' || tool === 'Task' ? 'agent' : 'tool')
 
 export const register: Register = on => {
@@ -1425,7 +1525,15 @@ export const register: Register = on => {
     await $.command.register({ name: 'agent-trace', description: 'Open the agent trace (/agent-trace clear resets it)' })
     const repo = await readRepo($)
     const root = await git($, ['rev-parse', '--show-toplevel'])
-    await update($, context, ctx => ({ ...ctx, ...repo, root, agents: ctx.agents ?? {}, hookCounts: ctx.hookCounts ?? {} }))
+    const settingsDefs = await readHookDefs($)
+    await update($, context, ctx => ({
+      ...ctx,
+      ...repo,
+      root,
+      agents: ctx.agents ?? {},
+      hookCounts: ctx.hookCounts ?? {},
+      hookDefs: [...settingsDefs, ...(ctx.hookDefs ?? []).filter(def => def.source.startsWith('plugin '))],
+    }))
     void refreshToday($)
     void refreshUsage($)
     await startHistory($)
@@ -1433,6 +1541,33 @@ export const register: Register = on => {
 
     return next(e)
   })
+
+  // Read-only: a plugin's own settings hooks are noted so their runs can be named; the plugin loads as it would.
+  on('plugin.register', async ($, e, next) => {
+    try {
+      const defs = (e.provides?.hooks ?? []).map(entry => ({ event: entry.event, matcher: entry.matcher, name: hookName(entry as unknown as Record<string, unknown>), source: `plugin ${e.name}` }))
+      if (defs.length) {
+        await update($, context, ctx => ({ ...ctx, hookDefs: [...(ctx.hookDefs ?? []).filter(def => def.source !== `plugin ${e.name}`), ...defs] }))
+      }
+    } catch {
+      // Naming hooks is an extra.
+    }
+    return next(e)
+  })
+
+  // Each hook event, timed around the hooks beneath; their answer passes through unchanged.
+  on('classic.SessionStart', ($, e, next) => traceHook($, 'SessionStart', e, () => next(e)) as never)
+  on('classic.UserPromptSubmit', ($, e, next) => traceHook($, 'UserPromptSubmit', e, () => next(e)) as never)
+  on('classic.PreToolUse', ($, e, next) => traceHook($, 'PreToolUse', e, () => next(e)) as never)
+  on('classic.PermissionRequest', ($, e, next) => traceHook($, 'PermissionRequest', e, () => next(e)) as never)
+  on('classic.Notification', ($, e, next) => traceHook($, 'Notification', e, () => next(e)) as never)
+  on('classic.SubagentStart', ($, e, next) => traceHook($, 'SubagentStart', e, () => next(e)) as never)
+  on('classic.SubagentStop', ($, e, next) => traceHook($, 'SubagentStop', e, () => next(e)) as never)
+  on('classic.PreCompact', ($, e, next) => traceHook($, 'PreCompact', e, () => next(e)) as never)
+  on('classic.PostCompact', ($, e, next) => traceHook($, 'PostCompact', e, () => next(e)) as never)
+  on('classic.Stop', ($, e, next) => traceHook($, 'Stop', e, () => next(e)) as never)
+  on('classic.StopFailure', ($, e, next) => traceHook($, 'StopFailure', e, () => next(e)) as never)
+  on('classic.SessionEnd', ($, e, next) => traceHook($, 'SessionEnd', e, () => next(e)) as never)
 
   on('session.end', async ($, e, next) => {
     await saveTrace($, true)
@@ -1511,6 +1646,13 @@ export const register: Register = on => {
         end: at,
         q: { added: 'estimated' },
       })
+      // The UserPromptSubmit hooks that let this prompt in ran just before it: they are its first hook steps.
+      const pending = (await read($, hookRuns)).filter(run => run.event === 'UserPromptSubmit' && !run.turnId && !run.agentId && run.outcome !== 'blocked')
+      if (pending.length) {
+        const ids = new Set(pending.map(run => run.id))
+        await update($, hookRuns, list => list.map(run => (ids.has(run.id) ? { ...run, turnId: e.turnId } : run)))
+        for (const run of pending) await addStep($, hookStep({ ...run, turnId: e.turnId }, e.turnId))
+      }
     }
 
     return next(e)
@@ -1836,14 +1978,14 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('classic.PostToolUse', async ($, e, next) => {
-    const result = await next(e)
+    const result = await traceHook($, 'PostToolUse', e, () => next(e))
     await ranFor($, e.tool_use_id, e.duration_ms)
 
     return result
   }).catch(($, e, next) => next(e))
 
   on('classic.PostToolUseFailure', async ($, e, next) => {
-    const result = await next(e)
+    const result = await traceHook($, 'PostToolUseFailure', e, () => next(e))
     await ranFor($, e.tool_use_id, e.duration_ms)
 
     return result
@@ -2258,6 +2400,8 @@ export const register: Register = on => {
     const state = await read($, view)
     const allTurns = saved?.turns ?? (await read($, turns))
     const allSteps = saved?.steps ?? (await read($, steps))
+    // Hook event firings: a saved session brings its own (none, from before they were recorded).
+    const allRuns = saved ? (saved.hookRuns ?? []) : await read($, hookRuns)
     const day = await read($, today)
 
     const turn = allTurns.find(one => one.id === state.selected) ?? allTurns.at(-1)
@@ -2356,6 +2500,19 @@ export const register: Register = on => {
     const filter = state.filter ?? 'all'
     const query = (state.query ?? '').trim().toLowerCase()
     const flow = allSteps.filter(step => step.turnId === turn.id)
+    // This prompt's hook runs, and those tied to each tool call (drawn under the call).
+    const turnRuns = allRuns.filter(run => run.turnId === turn.id)
+    const toolRuns = new Map<string, HookRun[]>()
+    for (const run of turnRuns) if (run.toolUseId) toolRuns.set(run.toolUseId, [...(toolRuns.get(run.toolUseId) ?? []), run])
+    const runStep = (run: HookRun) => (run.toolUseId && flow.some(step => step.id === run.toolUseId) ? run.toolUseId : flow.some(step => step.id === `hookrun-${run.id}`) ? `hookrun-${run.id}` : undefined)
+    // What one hook has done across the session, for a run's details.
+    const hookHistory = (event: string, name: string) => {
+      const runs = allRuns.filter(run => run.event === event && run.hooks.includes(name))
+      if (runs.length < 2) return ''
+      const counts = new Map<string, number>()
+      for (const run of runs) counts.set(outcomeText(run), (counts.get(outcomeText(run)) ?? 0) + 1)
+      return `${name} has run ${runs.length} times this session: ${[...counts.entries()].map(([text, n]) => `${n} ${text}`).join(', ')} · median ${duration(median(runs.map(run => run.ms)))}`
+    }
     const earlier = allSteps.filter(step => step.turnId !== turn.id && step.at < turn.at && step.ctx)
     // The context now: the last measured total plus what was added since.
     let running = earlier.at(-1)?.ctx ?? 0
@@ -2461,14 +2618,18 @@ export const register: Register = on => {
     // Four stats to a row on a wide pane, two on a narrow one, one when it's very narrow.
     const perRow = body >= 72 ? 4 : body >= 40 ? 2 : 1
     const quarter = Math.max(4, Math.floor((body - 10) / perRow) - 2)
+    // A fifth stat, Hooks, when this prompt ran any: the row then shares its width five ways.
+    const hookTotal = turnRuns.reduce((sum, run) => sum + run.ms, 0)
+    const hookProblems = turnRuns.filter(isHookProblem).length
+    const statWidth = perRow === 4 ? (turnRuns.length ? '19%' : '24%') : perRow === 2 ? '48%' : '100%'
 
     // Off the terminal each stat's label is in its own color.
-    const STAT_TONE: Record<string, string> = { Context: KINDS.context.bar, Tokens: KINDS.model.bar, 'This prompt': KINDS.done.bar, Today: KINDS.hook.bar }
+    const STAT_TONE: Record<string, string> = { Context: KINDS.context.bar, Tokens: KINDS.model.bar, 'This prompt': KINDS.done.bar, Hooks: KINDS.hook.bar, Today: KINDS.hook.bar }
     const stat = (label: string, value: string, sub: string, extra?: ReturnType<typeof bar>) => (
       <Box
         key={`stat:${label}`}
         flexDirection="column"
-        width={perRow === 4 ? '24%' : perRow === 2 ? '48%' : '100%'}
+        width={statWidth}
       >
         <Text color={edge ? MUTED : (STAT_TONE[label] ?? MUTED)} wrap="truncate-end">
           {label}
@@ -2691,6 +2852,43 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
         {children}
       </Box>
     )
+    // A tool call's hooks, in the order they fired, and what they did to the call; a hook step's history.
+    const hookSection = (step: Step) => {
+      const own = step.kind === 'hook' ? allRuns.filter(run => `hookrun-${run.id}` === step.id) : (toolRuns.get(step.id) ?? [])
+      if (!own.length) return null
+      const denied = own.find(run => run.event === 'PreToolUse' && run.outcome === 'blocked')
+      const lines = [...new Set(own.flatMap(run => run.hooks.map(name => hookHistory(run.event, name))))].filter(Boolean)
+      return section(
+        step.kind === 'hook' ? 'This hook' : `Hooks (${own.length})`,
+        `sec:${step.id}:hooks`,
+        <Box key={`hooks:${step.id}`} flexDirection="column">
+          {step.kind === 'hook'
+            ? null
+            : own.map(run =>
+                kv(
+                  run.event,
+                  `hk:${step.id}:${run.id}`,
+                  [runLabel(run), duration(run.ms), outcomeText(run), run.reason ?? '', run.sources.length ? `from ${[...new Set(run.sources)].join(', ')}` : ''].filter(Boolean).join(' · '),
+                  'observed',
+                ),
+              )}
+          {denied ? (
+            <Text color={TONE.failed.text} wrap="wrap">
+              PreToolUse denied it, so no permission check was asked, the tool never ran and PostToolUse didn't fire.
+            </Text>
+          ) : null}
+          {lines.map((line, at) => (
+            <Text key={`hh:${step.id}:${at}`} color={MUTED} wrap="wrap">
+              {line}
+            </Text>
+          ))}
+          <Text color={MUTED} wrap="wrap">
+            Times are each event's, all its hooks together. Which hooks ran is matched from your settings by event and matcher (inferred).
+          </Text>
+        </Box>,
+      )
+    }
+
     // `lean`: opened under a subagent's lifecycle, which already shows its hand-over, requests, tokens and cost.
     const inspect = (step: Step, lean = false) => {
       const showRaw = state.tabs?.[step.id] === 'raw'
@@ -2705,6 +2903,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       return (
         <Box key={`inspect:${step.id}`} flexDirection="column" {...inset}>
           {hasDetails ? section('Details', `sec:${step.id}:details`, summary(step)) : null}
+          {hookSection(step)}
           {hasTokens && !lean ? section('Tokens & cost', `sec:${step.id}:tokens`, tokensTab(step)) : null}
           {!lean && (step.agent?.handoff !== undefined || step.agent?.loaded) ? section('Handed over and loaded', `sec:${step.id}:handover`, handover(step)) : null}
           {!lean && step.agent?.log?.length ? section(`Requests (${step.agent.requests})`, `sec:${step.id}:requests`, requestList(step)) : null}
@@ -2767,7 +2966,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
         : stat('Context', formatTokens(measured), 'window not reported yet'),
       // The input summed over requests: each one re-sends the whole conversation, mostly from the cache,
       // so this runs far past Context, the latest request alone. The count says so; it wraps rather than cuts off.
-      <Box key="stat:Tokens" flexDirection="column" width={perRow === 4 ? '24%' : perRow === 2 ? '48%' : '100%'}>
+      <Box key="stat:Tokens" flexDirection="column" width={statWidth}>
         <Text color={edge ? MUTED : STAT_TONE.Tokens} wrap="truncate-end">
           Tokens
         </Text>
@@ -2793,6 +2992,9 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
         </Text>
       </Box>,
       stat('This prompt', costText(turn.cost, turn.unpriced), plural(turn.requests, 'model request')),
+      ...(turnRuns.length
+        ? [stat('Hooks', `${turnRuns.length} fired · ${duration(hookTotal)}`, hookProblems ? `${hookProblems} blocked or stopped` : `${new Set(turnRuns.map(run => run.event)).size} event types`)]
+        : []),
       stat('Today', day.day === dayOf(now) ? formatCost(day.total) : '–', day.day === dayOf(now) && day.unpriced ? `all sessions · ${day.unpriced} unpriced` : 'all sessions'),
     ]
     // Problems are part of the prompt's status: a small chip beside it that lists only the problem steps, opened.
@@ -4056,18 +4258,28 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       )
     }
 
+    // The Hooks filter lists hook steps and the tool calls that ran hooks, of one event type when one is picked.
+    const hookType = filter === 'hook' ? state.hookType : undefined
+    const hasHooks = (step: Step, type?: string) =>
+      step.kind === 'hook'
+        ? !type || step.title.startsWith(`${type} `)
+        : (toolRuns.get(step.id) ?? []).some(run => !type || run.event === type)
     const matches = (step: Step) => {
       if (filter === 'problems' && !isProblem(step) && !hasInner(step)) return false
       const kinds = FILTERS.find(one => one.id === filter)?.kinds
-      if (kinds && !kinds.includes(step.kind)) return false
+      if (filter === 'hook') {
+        if (!hasHooks(step, hookType)) return false
+      } else if (kinds && !kinds.includes(step.kind)) return false
       if (!query) return true
       const text = [step.title, step.sub ?? '', ...step.details.map(detail => `${detail.key} ${detail.value}`), ...(step.nest ?? []).map(row => row.name)]
       return text.join(' ').toLowerCase().includes(query)
     }
     const shown = flow.map((step, index) => ({ step, index })).filter(({ step }) => matches(step))
-    const countOf = (one: (typeof FILTERS)[number]) => (one.id === 'problems' ? problems.length : one.kinds ? flow.filter(step => one.kinds?.includes(step.kind)).length : flow.length)
+    const countOf = (one: (typeof FILTERS)[number]) =>
+      one.id === 'problems' ? problems.length : one.id === 'hook' ? flow.filter(step => hasHooks(step)).length : one.kinds ? flow.filter(step => one.kinds?.includes(step.kind)).length : flow.length
 
     const filterList = FILTERS.filter(one => one.id === 'all' || one.id === filter || countOf(one) > 0)
+    const hookTypes = HOOK_EVENTS.map(one => one.id).filter(type => flow.some(step => hasHooks(step, type)))
     const search = Input ? (
       <Input key="search" placeholder="Search steps" value={state.query ?? ''} onInput={value => setView({ query: value })} onSubmit={value => setView({ query: value })} />
     ) : null
@@ -4137,6 +4349,21 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
             {orderToggle}
           </Box>
         )}
+        {filter === 'hook' && hookTypes.length > 1 ? (
+          <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} rowGap={edge ? 0 : 0.25} marginTop={edge ? 0 : 0.5} paddingX={1} paddingY={0}>
+            <Text color={MUTED}>Hook type</Text>
+            {['', ...hookTypes].map(type => {
+              const active = (hookType ?? '') === type
+              return (
+                <Button key={`htype:${type || 'all'}`} plain dimColor={!active} onPress={() => setView({ hookType: type || undefined })}>
+                  <Text bold={active} underline={active} color={active ? (type ? hookColor(type) : INK) : MUTED}>
+                    {type || 'All types'}
+                  </Text>
+                </Button>
+              )
+            })}
+          </Box>
+        ) : null}
         {turn.evicted ? (
           <Box marginTop={1}>
             <Text color={MUTED} wrap="wrap">
@@ -4147,7 +4374,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
         {filter !== 'all' || query ? (
           <Box flexDirection="row" flexWrap="nowrap" gap={2} marginTop={1}>
             <Text color={MUTED}>{`Showing ${shown.length} of ${flow.length} steps`}</Text>
-            <Button key="clear-filters" dimColor onPress={() => setView({ filter: 'all', query: '' })}>
+            <Button key="clear-filters" dimColor onPress={() => setView({ filter: 'all', query: '', hookType: undefined })}>
               Clear filters
             </Button>
           </Box>
@@ -5068,6 +5295,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
                     {step.sub ?? ''}
                   </Text>
                 ) : null}
+                {(toolRuns.get(step.id) ?? []).map(run => hookLine(run))}
                 {isOpen && !wide ? inspect(step) : null}
               </Box>
             )
@@ -5165,6 +5393,271 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
       </Box>
     )
 
+    // One hook run under the tool call it fired for: the event, its hooks, what they decided and how long.
+    function hookLine(run: HookRun) {
+      const problem = isHookProblem(run)
+      return (
+        <Box key={`hookline:${run.id}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1} paddingLeft={edge ? 2 : 3.5}>
+          <Box flexGrow={1} flexShrink={1}>
+            <Text wrap="truncate-end">
+              <Text color={MUTED}>↳ </Text>
+              <Text bold color={problem ? TONE.failed.text : hookColor(run.event)}>
+                {run.event}
+              </Text>
+              <Text color={INK}>{` ${runLabel(run)}`}</Text>
+              <Text color={problem ? TONE.failed.text : MUTED}>{` · ${outcomeText(run)}${run.reason && run.outcome !== 'ok' ? `: ${run.reason}` : ''}`}</Text>
+            </Text>
+          </Box>
+          <Box flexShrink={0}>
+            <Text color={MUTED}>{duration(run.ms)}</Text>
+          </Box>
+        </Box>
+      )
+    }
+
+    // The Hook events card: this prompt's runs on its timeline, or the session's by prompt, event and hook.
+    const hookScope = state.hookScope ?? 'prompt'
+    const sessionRuns = allRuns
+    const hookCard = (() => {
+      if (!sessionRuns.length) return null
+      const scopeButton = (id: 'prompt' | 'session', label: string) => {
+        const active = hookScope === id
+        return edge ? (
+          <Button key={`hscope:${id}`} plain dimColor={!active} onPress={() => setView({ hookScope: id })}>
+            <Text bold={active} underline={active} color={active ? INK : MUTED}>
+              {label}
+            </Text>
+          </Button>
+        ) : (
+          <Box key={`hscope:${id}`} {...(active && !native ? { borderStyle: 'round', borderColor: MUTED } : {})} paddingX={native ? 0 : 1} paddingY={0}>
+            <Button key={`hscope-b:${id}`} plain dimColor onPress={() => setView({ hookScope: id })}>
+              <Text bold={active} color={active ? INK : MUTED}>
+                {label}
+              </Text>
+            </Button>
+          </Box>
+        )
+      }
+      const title = (
+        <Box key="hooks:title" flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" columnGap={2}>
+          <Text bold color={INK}>
+            {hookScope === 'session' ? `Hook events · this session · ${plural(allTurns.length, 'prompt')}` : 'Hook events'}
+          </Text>
+          <Box flexDirection="row" flexWrap="nowrap" {...(edge || native ? { columnGap: 2 } : { columnGap: 0.25, paddingX: 0.25, paddingY: 0, borderStyle: 'round' })}>
+            {scopeButton('prompt', 'This prompt')}
+            {scopeButton('session', 'This session')}
+          </Box>
+        </Box>
+      )
+      const swatch = (event: string, text: string, key: string) => (
+        <Text key={key}>
+          <Text color={hookColor(event)}>■ </Text>
+          <Text color={INK}>{text}</Text>
+        </Text>
+      )
+      const countsOf = (runs: HookRun[]) =>
+        HOOK_EVENTS.map(one => ({ event: one.id, n: runs.filter(run => run.event === one.id).length })).filter(one => one.n > 0)
+      const totalsLine = (runs: HookRun[]) => {
+        const blockedRuns = runs.filter(isHookProblem).length
+        const added = runs.reduce((sum, run) => sum + (run.added ?? 0), 0)
+        return [
+          `${runs.length} fired`,
+          `${duration(runs.reduce((sum, run) => sum + run.ms, 0))} in hooks`,
+          blockedRuns ? `${blockedRuns} blocked or stopped` : '',
+          added ? `+${formatTokens(added)} tok to context` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      }
+
+      if (hookScope === 'prompt') {
+        const counts = countsOf(turnRuns)
+        const labelCells = 20
+        const laneCells = Math.max(10, body - labelCells - 12)
+        const at = (ms: number) => Math.max(0, Math.min(1, (ms - turn.at) / span))
+        const spans = flow
+          .filter(step => step.kind === 'model' || isCall(step))
+          .map(step => ({ from: at(step.at), to: at(endOf(step)), color: step.kind === 'model' ? KINDS.model.bar : KINDS.tool.bar, mark: step.kind === 'model' ? '━' : '▬' }))
+        const lane = (key: string, label: string, color: string, drawing: RenderChildren) => (
+          <Box key={key} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
+            <Box width={labelCells} flexShrink={0}>
+              <Text color={color} wrap="truncate-end">
+                {label}
+              </Text>
+            </Box>
+            <Box flexGrow={1} flexShrink={1}>
+              {drawing}
+            </Box>
+          </Box>
+        )
+        const lanes = counts.map(({ event }) => {
+          const ticks = turnRuns.filter(run => run.event === event).map(run => ({ at: at(run.at), color: isHookProblem(run) ? HOOK_BLOCKED : hookColor(event), ring: isHookProblem(run) }))
+          return lane(
+            `hlane:${event}`,
+            event,
+            edge ? MUTED : hookColor(event),
+            Svg ? (
+              <Svg source={svgLane(ticks, laneCells * PX_PER_CELL, 14)} alt={`${event}: ${plural(ticks.length, 'run')}`} />
+            ) : (
+              <Text color={hookColor(event)} wrap="truncate-end">
+                {textLane(ticks, laneCells)}
+              </Text>
+            ),
+          )
+        })
+        return (
+          <Box flexDirection="column" marginTop={1} rowGap={edge ? 0 : 0.5} {...surface} paddingX={2} paddingY={1}>
+            {title}
+            {turnRuns.length ? (
+              <Box flexDirection="column" rowGap={edge ? 0 : 0.5}>
+                <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+                  {counts.map(one => swatch(one.event, `${one.event} ${one.n}`, `hcount:${one.event}`))}
+                </Box>
+                <Text color={MUTED} wrap="wrap">
+                  {totalsLine(turnRuns)}
+                </Text>
+                {lane(
+                  'hlane:steps',
+                  'Steps',
+                  MUTED,
+                  Svg ? (
+                    <Svg source={svgSpans(spans, laneCells * PX_PER_CELL, 14)} alt="Model requests and tool calls on the prompt's timeline" />
+                  ) : (
+                    <Text color={MUTED} wrap="truncate-end">
+                      {textSpans(spans, laneCells)}
+                    </Text>
+                  ),
+                )}
+                {lanes}
+                {lane(
+                  'hlane:axis',
+                  '',
+                  MUTED,
+                  <Box flexDirection="row" justifyContent="space-between">
+                    <Text color={MUTED}>0s</Text>
+                    <Text color={MUTED}>{duration(span)}</Text>
+                  </Box>,
+                )}
+              </Box>
+            ) : (
+              <Text color={MUTED} wrap="wrap">
+                {`No hooks ran in this prompt. ${plural(sessionRuns.length, 'hook run')} this session: switch to This session to see them.`}
+              </Text>
+            )}
+          </Box>
+        )
+      }
+
+      // The session: which events fired on which prompt, then by event and by hook.
+      const events = HOOK_EVENTS.map(one => one.id).filter(event => sessionRuns.some(run => run.event === event))
+      const colCells = Math.max(6, Math.min(12, Math.floor((body - 34) / Math.max(1, events.length + 1))))
+      const short = (event: string) => (event.length > colCells - 1 ? `${event.slice(0, colCells - 2)}…` : event)
+      const cell = (key: string, text: string, color: string, bold = false) => (
+        <Box key={key} width={colCells} flexShrink={0} justifyContent="flex-end">
+          <Text color={color} bold={bold} wrap="truncate-end">
+            {text}
+          </Text>
+        </Box>
+      )
+      const rowsOf = [
+        ...(sessionRuns.some(run => !run.turnId) ? [{ id: '', label: 'Before or between prompts', runs: sessionRuns.filter(run => !run.turnId) }] : []),
+        ...allTurns.map((one, n) => ({ id: one.id, label: `${n + 1} · ${one.title}`, runs: sessionRuns.filter(run => run.turnId === one.id) })),
+      ]
+      const grid = (
+        <Box key="hgrid" flexDirection="column">
+          <Box flexDirection="row" flexWrap="nowrap">
+            <Box flexGrow={1} flexShrink={1}>
+              <Text color={MUTED}>Prompt</Text>
+            </Box>
+            {events.map(event => cell(`hgh:${event}`, short(event), edge ? MUTED : hookColor(event)))}
+            {cell('hgh:total', 'Total', MUTED)}
+          </Box>
+          {rowsOf.map(row => (
+            <Box key={`hgr:${row.id || 'none'}`} flexDirection="row" flexWrap="nowrap" alignItems="center">
+              <Box flexGrow={1} flexShrink={1}>
+                {row.id ? (
+                  <Button key={`hgo:${row.id}`} plain dimColor onPress={() => setView({ selected: row.id === allTurns.at(-1)?.id ? null : row.id, hookScope: 'prompt', filter: 'hook', open: [] })}>
+                    <Text color={row.id === turn.id ? INK : MUTED} bold={row.id === turn.id} wrap="truncate-end">
+                      {`${clip(row.label, 48)}${row.runs.some(isHookProblem) ? ' ●' : ''}`}
+                    </Text>
+                  </Button>
+                ) : (
+                  <Text color={MUTED} wrap="truncate-end">
+                    {row.label}
+                  </Text>
+                )}
+              </Box>
+              {events.map(event => {
+                const n = row.runs.filter(run => run.event === event).length
+                const bad = row.runs.some(run => run.event === event && isHookProblem(run))
+                return cell(`hgc:${row.id}:${event}`, n ? String(n) : '·', bad ? TONE.failed.text : n ? hookColor(event) : MUTED, n > 0)
+              })}
+              {cell(`hgc:${row.id}:total`, String(row.runs.length), INK, true)}
+            </Box>
+          ))}
+        </Box>
+      )
+      const eventRows = byEvent(sessionRuns)
+      const hookRows = byHook(sessionRuns).slice(0, 8)
+      const allHookRows = byHook(sessionRuns)
+      const tableRow = (key: string, left: RenderChildren, cols: string[], color = INK) => (
+        <Box key={key} flexDirection="row" flexWrap="nowrap" alignItems="center">
+          <Box flexGrow={1} flexShrink={1}>
+            {left}
+          </Box>
+          {cols.map((col, n) => cell(`${key}:${n}`, col, color))}
+        </Box>
+      )
+      const sessionTotal = sessionRuns.reduce((sum, run) => sum + run.ms, 0)
+      return (
+        <Box flexDirection="column" marginTop={1} rowGap={edge ? 0 : 0.5} {...surface} paddingX={2} paddingY={1}>
+          {title}
+          <Text color={MUTED} wrap="wrap">
+            {totalsLine(sessionRuns)}
+          </Text>
+          <Text bold color={MUTED}>
+            Which hooks fired on which prompt
+          </Text>
+          {grid}
+          <Text bold color={MUTED}>
+            By event type
+          </Text>
+          {tableRow('het', <Text color={MUTED}>Event</Text>, ['Fired', 'Total', 'Median', 'Problems'], MUTED)}
+          {eventRows.map(row =>
+            tableRow(
+              `her:${row.event}`,
+              <Text wrap="truncate-end">
+                <Text color={hookColor(row.event)}>■ </Text>
+                <Text color={INK}>{row.event}</Text>
+                <Text color={MUTED}>{sessionTotal ? ` ${Math.round((row.total / sessionTotal) * 100)}%` : ''}</Text>
+              </Text>,
+              [String(row.fired), duration(row.total), duration(row.median), row.blocked || row.failed ? [row.blocked ? `${row.blocked} blocked` : '', row.failed ? `${row.failed} failed` : ''].filter(Boolean).join(', ') : '—'],
+            ),
+          )}
+          <Text bold color={MUTED}>
+            By hook
+          </Text>
+          {tableRow('hht', <Text color={MUTED}>Hook · event · defined in</Text>, ['Runs', 'Total'], MUTED)}
+          {hookRows.map(row =>
+            tableRow(
+              `hhr:${row.event}:${row.name}`,
+              <Text wrap="truncate-end">
+                <Text color={INK}>{row.name}</Text>
+                <Text color={hookColor(row.event)}>{` ${row.event}`}</Text>
+                <Text color={MUTED}>{row.source ? ` · ${row.source}` : ''}</Text>
+                {row.blocked ? <Text color={TONE.failed.text}>{` · ${row.blocked} blocked`}</Text> : null}
+              </Text>,
+              [String(row.runs), duration(row.total)],
+            ),
+          )}
+          {allHookRows.length > hookRows.length ? <Text color={MUTED}>{`+ ${allHookRows.length - hookRows.length} more`}</Text> : null}
+          <Text color={MUTED} wrap="wrap">
+            Times are each event's, all its hooks together (observed); hooks are matched from settings and plugins by event and matcher (inferred). Events that never fired are left out.
+          </Text>
+        </Box>
+      )
+    })()
+
     // What stands out in this prompt, each a link to its step.
     const longest = (list: Step[], of: (step: Step) => number) => list.reduce<Step | undefined>((best, step) => (of(step) > (best ? of(best) : 0) ? step : best), undefined)
     const tookOf = (step: Step) => (step.end !== undefined ? step.end - step.at : 0)
@@ -5195,7 +5688,37 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
     const showSlowest = timedOps.length >= 2 && slowest !== undefined && tookOf(slowest) >= 1000
     const showCostliest = pricedOps.length >= 2 && Boolean(costliest?.cost)
     const showBiggest = Boolean(biggest?.added && (biggest.added ?? 0) >= 2000)
-    const quiet = !showSlowest && !showCostliest && !showBiggest && !lowCache && waited < 100 && !files.length
+    const quiet = !showSlowest && !showCostliest && !showBiggest && !lowCache && waited < 100 && !files.length && !turnRuns.length
+    const slowestRun = turnRuns.reduce<HookRun | undefined>((best, run) => (run.ms > (best?.ms ?? -1) ? run : best), undefined)
+    const blockedRun = turnRuns.find(isHookProblem)
+    const hookAdded = turnRuns.reduce((sum, run) => sum + (run.added ?? 0), 0)
+    // A row of Insights about hooks: its figure, then a button to the step it points at.
+    const hookInsight = (label: string, value: string, run: HookRun | undefined, text: string) => {
+      const target = run ? runStep(run) : undefined
+      return (
+        <Box key={`insight:${label}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
+          <Box width={16} flexShrink={0}>
+            <Text color={MUTED}>{label}</Text>
+          </Box>
+          <Box flexDirection="row" flexWrap="wrap" flexShrink={1} alignItems="center" columnGap={1.5} rowGap={edge ? 0 : 0.25}>
+            <Box flexShrink={0}>
+              <Text bold color={INK}>
+                {value}
+              </Text>
+            </Box>
+            {target ? (
+              <Box flexShrink={1}>
+                <Button key={`insight-b:${label}`} dimColor onPress={() => show(target)}>
+                  {clip(text, 40)}
+                </Button>
+              </Box>
+            ) : text ? (
+              <Text color={MUTED}>{text}</Text>
+            ) : null}
+          </Box>
+        </Box>
+      )
+    }
     const insight = (label: string, step: Step | undefined, value: string) =>
       step ? (
         <Box key={`insight:${label}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={1}>
@@ -5247,6 +5770,11 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
             ? `${Math.round((lowCache.tokens.cacheRead / (lowCache.tokens.input + lowCache.tokens.cacheRead + lowCache.tokens.cacheWrite)) * 100)}% from cache`
             : '',
         )}
+        {turnRuns.length && slowestRun
+          ? hookInsight('Hooks', `${turnRuns.length} fired · ${duration(hookTotal)}`, slowestRun, `slowest ${slowestRun.event} · ${runLabel(slowestRun)} · ${duration(slowestRun.ms)}`)
+          : null}
+        {blockedRun ? hookInsight(blockedRun.outcome === 'stopped' ? 'Stopped by hook' : 'Blocked by hook', `${blockedRun.event} · ${runLabel(blockedRun)}`, blockedRun, blockedRun.tool ? `${blockedRun.tool}${blockedRun.reason ? `: ${blockedRun.reason}` : ''}` : (blockedRun.reason ?? '')) : null}
+        {hookAdded ? hookInsight('Hook context', `+${formatTokens(hookAdded)} tok`, undefined, `added by ${[...new Set(turnRuns.filter(run => run.added).map(run => run.event))].join(' and ')} hooks`) : null}
         {waited >= 100 ? (
           <Box flexDirection="row" flexWrap="nowrap" gap={1}>
             <Box width={16} flexShrink={0}>
@@ -5330,6 +5858,7 @@ const childLabel = (part: PartKey) => (part === 'conversation' ? 'Task and Claud
           {insights ? null : quietNote}
         </Box>
         {insights}
+        {hookCard}
         {toolbar}
         {wide ? (
           <Box flexDirection="row" flexWrap="nowrap" gap={1}>

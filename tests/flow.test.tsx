@@ -2205,3 +2205,106 @@ test('Analytics across sessions: spend by day, costliest sessions, projects and 
     await ui.unmount()
   }
 })
+
+test('hook events: each run is timed, named from settings, listed by type for the prompt and the session', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.now() })
+  engine(on, clock)
+  mock.store(on)
+  const written: Record<string, unknown> = {}
+  on('state.set', (_, e, next) => {
+    const set = e as { key?: string; value?: unknown }
+    if (set.key) written[set.key] = set.value
+    return next(e)
+  })
+  // The project's settings configure four hooks; the user's none.
+  on('settings.read', (_, e) => ({
+    value: ((e as { source?: string }).source === 'project'
+      ? {
+          hooks: {
+            UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'python3 .claude/hooks/inject-branch.py --short' }] }],
+            PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard-bash.sh' }] }],
+            PostToolUse: [{ matcher: 'Edit|Write', hooks: [{ type: 'command', command: 'npx prettier --write' }] }],
+            Stop: [{ hooks: [{ type: 'command', command: 'check-todos.sh' }] }],
+          },
+        }
+      : {}) as never,
+  }))
+  // What the settings hooks beneath answer, and how long they take.
+  on('classic.UserPromptSubmit', async () => {
+    await clock.advance(40)
+    return { additionalContext: ['Branch main, 2 files changed'] } as never
+  })
+  on('classic.PreToolUse', async (_, e) => {
+    if (String((e as { tool?: string }).tool) !== 'Bash') return {}
+    await clock.advance(80)
+    return String((e as { command?: string }).command).includes('rm -rf') ? { deny: 'rm -rf is not allowed in this repo' } : { allow: true }
+  })
+  on('classic.Stop', async () => {
+    await clock.advance(230)
+    return {}
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  messages = FIRST
+  await $.prompt.submit({ text: 'Run the tests' } as never)
+  await $.classic.UserPromptSubmit({ prompt: 'Run the tests' } as never)
+  await $.turn.start({ text: 'Run the tests', turnId: 'h1' })
+  await $.prompt.compose(COMPOSE)
+  await step($, 'h1', 0)
+  await $.tool.call({ tool: 'Bash', tool_use_id: 'h1-rm', command: 'rm -rf dist && npm test' } as never)
+  await $.tool.call({ tool: 'Bash', tool_use_id: 'h1-test', command: 'npm test' } as never)
+  // No hook fits a Read, and it answered nothing at once: no run is kept for it.
+  await $.tool.call({ tool: 'Read', tool_use_id: 'h1-read', file_path: '/repo/a.ts' } as never)
+  await step($, 'h1', 1)
+  await $.classic.Stop({ stop_hook_active: false } as never)
+  await $.turn.complete({ turnId: 'h1', answer: 'Done.', durationMs: 10, isAborted: false, reason: 'answer' } as never)
+
+  const runs = written.hookRuns as { event: string; turnId?: string; hooks: string[]; outcome: string; ms: number; added?: number }[]
+  expect(runs.map(run => run.event)).toEqual(['UserPromptSubmit', 'PreToolUse', 'PreToolUse', 'Stop'])
+  // The prompt's UserPromptSubmit ran before it started, and is still counted in it.
+  expect(runs.every(run => run.turnId === 'h1')).toBe(true)
+  expect(runs.map(run => run.hooks[0])).toEqual(['inject-branch.py', 'guard-bash.sh', 'guard-bash.sh', 'check-todos.sh'])
+  expect(runs.map(run => run.outcome)).toEqual(['ok', 'blocked', 'allowed', 'ok'])
+  expect(runs.map(run => run.ms)).toEqual([40, 80, 80, 230])
+  expect(runs[0]?.added).toBeGreaterThan(0)
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const drawn = () => ui.drawn().then(tree => JSON.stringify(tree))
+    // Events not tied to a tool call are steps; a tool call's hooks are lines under it.
+    expect(await ui.find({ type: 'Text', text: /^UserPromptSubmit · inject-branch\.py$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Stop · check-todos\.sh$/ })).toBeDefined()
+    // The hook text in the context is not carded a second time.
+    expect(await ui.find({ type: 'Text', text: /^UserPromptSubmit hook$/ })).toBeUndefined()
+    expect(await drawn()).toContain(' · denied the call: rm -rf is not allowed in this repo')
+    expect(await drawn()).toContain(' · allowed without a prompt')
+    expect(await ui.find({ type: 'Text', text: /^4 fired · 430ms$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Blocked by hook$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Hook events$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^PreToolUse 2$/ })).toBeDefined()
+
+    // The tool call opened says what its hooks did to it.
+    await ui.press({ key: 'open:h1-rm' })
+    expect(await ui.find({ type: 'Text', text: /^Hooks \(1\)$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /PreToolUse denied it/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^guard-bash\.sh has run 2 times this session/ })).toBeDefined()
+    await ui.press({ key: 'open:h1-rm' })
+
+    // The Hooks filter keeps the hook steps and the calls that ran hooks; a type narrows it.
+    await ui.press({ key: 'filter:hook' })
+    expect(await ui.find({ type: 'Text', text: /^Showing 4 of/ })).toBeDefined()
+    await ui.press({ key: 'htype:Stop' })
+    expect(await ui.find({ type: 'Text', text: /^Showing 1 of/ })).toBeDefined()
+    await ui.press({ key: 'clear-filters' })
+
+    // The session: by prompt, by event and by hook.
+    await ui.press({ key: edge(surface) ? 'hscope:session' : 'hscope-b:session' })
+    expect(await ui.find({ type: 'Text', text: /^Which hooks fired on which prompt$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^By hook$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^guard-bash\.sh$/ })).toBeDefined()
+    await ui.press({ key: edge(surface) ? 'hscope:prompt' : 'hscope-b:prompt' })
+    await ui.unmount()
+  }
+})
+
+const edge = (surface: string) => surface === 'terminal'
